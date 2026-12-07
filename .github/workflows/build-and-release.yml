@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Patched Miku APKM
+    name: Build Patched Miku APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -86,9 +86,9 @@ jobs:
           '
           ls -la input/
 
-      - name: Run MikuPatches Build Engine (APKM Only)
+      - name: Run MikuPatches Build Engine (ARM APKs Only)
         run: |
-          python3 build.py -a com.community.newroom -y -O apkm
+          python3 build.py -a com.community.newroom -y -O apk --arch arm64-v8a,armeabi-v7a
           ls -la dist/
 
       - name: Prepare Release Assets & Notes
@@ -131,19 +131,26 @@ jobs:
               with open(patches_file, "r", encoding="utf-8") as pf:
                   patches_txt = pf.read()
 
-          # Standardize APKM file naming to Miku-v<version>-<arch>.apkm (APKM only)
+          # Publish only the requested standalone ARM APKs.
           os.makedirs("release_assets", exist_ok=True)
           asset_files = []
-          for root, _, files in os.walk(dist_dir):
-              for file in sorted(files):
-                  if file.endswith(".apkm") and not file.startswith("base"):
-                      src = os.path.join(root, file)
-                      clean_name = file.replace("MovieBox", "Miku")
-                      if not clean_name.startswith("Miku-"):
-                          clean_name = f"Miku-{clean_name}"
-                      dst = os.path.join("release_assets", clean_name)
-                      shutil.copy2(src, dst)
-                      asset_files.append(dst)
+          expected_arches = ("arm64-v8a", "armeabi-v7a")
+          for arch in expected_arches:
+              matches = []
+              for root, _, files in os.walk(dist_dir):
+                  for file in sorted(files):
+                      if file.endswith(f"-{arch}.apk") and not file.startswith("base"):
+                          matches.append(os.path.join(root, file))
+              if len(matches) != 1:
+                  raise SystemExit(f"Expected exactly one {arch} APK, found {len(matches)}")
+
+              src = matches[0]
+              clean_name = os.path.basename(src).replace("MovieBox", "Miku")
+              if not clean_name.startswith("Miku-"):
+                  clean_name = f"Miku-{clean_name}"
+              dst = os.path.join("release_assets", clean_name)
+              shutil.copy2(src, dst)
+              asset_files.append(dst)
 
           if os.path.exists(patches_file):
               shutil.copy2(patches_file, "release_assets/PATCHES.txt")
@@ -160,11 +167,11 @@ jobs:
           checksums_block = "\n".join(checksum_lines) if checksum_lines else "None"
 
           release_body = (
-              f"## 🎬 Miku v{version} (Automated APKM Release)\n\n"
+              f"## 🎬 Miku v{version} (Automated APK Release)\n\n"
               "Clean, lightweight & ad-free streaming player built with **MikuPatches**.\n\n"
-              "### 📦 Download Assets (APKMirror Bundles)\n"
-              f"- **ARM64-v8a (64-bit)** (~62 MB): `Miku-v{version}-arm64-v8a.apkm`\n"
-              f"- **ARMEABI-v7a (32-bit)** (~62 MB): `Miku-v{version}-armeabi-v7a.apkm`\n\n"
+              "### 📦 Standalone APK Downloads\n"
+              f"- **ARM64-v8a (64-bit):** `Miku-v{version}-arm64-v8a.apk`\n"
+              f"- **ARMEABI-v7a (32-bit):** `Miku-v{version}-armeabi-v7a.apk`\n\n"
               f"### 🛡️ Checksums (SHA-256)\n{checksums_block}\n\n"
               "---\n\n"
               f"### 📝 Applied Patches & Features\n```text\n{patches_txt}\n```\n"
@@ -189,7 +196,7 @@ jobs:
           draft: false
           prerelease: false
           files: |
-            release_assets/*.apkm
+            release_assets/*.apk
             release_assets/PATCHES.txt
             release_assets/info.json
         env:
