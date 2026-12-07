@@ -145,9 +145,8 @@ jobs:
                   raise SystemExit(f"Expected exactly one {arch} APK, found {len(matches)}")
 
               src = matches[0]
-              clean_name = os.path.basename(src).replace("MovieBox", "Miku")
-              if not clean_name.startswith("Miku-"):
-                  clean_name = f"Miku-{clean_name}"
+              bitness = "64-bit" if arch == "arm64-v8a" else "32-bit"
+              clean_name = f"Miku-{bitness}-v{version}.apk"
               dst = os.path.join("release_assets", clean_name)
               shutil.copy2(src, dst)
               asset_files.append(dst)
@@ -170,8 +169,8 @@ jobs:
               f"## 🎬 Miku v{version} (Automated APK Release)\n\n"
               "Clean, lightweight & ad-free streaming player built with **MikuPatches**.\n\n"
               "### 📦 Standalone APK Downloads\n"
-              f"- **ARM64-v8a (64-bit):** `Miku-v{version}-arm64-v8a.apk`\n"
-              f"- **ARMEABI-v7a (32-bit):** `Miku-v{version}-armeabi-v7a.apk`\n\n"
+              f"- **64-bit:** `Miku-64-bit-v{version}.apk`\n"
+              f"- **32-bit:** `Miku-32-bit-v{version}.apk`\n\n"
               f"### 🛡️ Checksums (SHA-256)\n{checksums_block}\n\n"
               "---\n\n"
               f"### 📝 Applied Patches & Features\n```text\n{patches_txt}\n```\n"
