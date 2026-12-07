@@ -95,8 +95,7 @@ jobs:
         id: meta
         run: |
           python3 -c '
-          import os, json, hashlib, shutil, glob, subprocess, zipfile
-          import xml.etree.ElementTree as ET
+          import os, json, hashlib, shutil, glob, subprocess, zipfile, re
 
           # Find the output directory in dist/
           dist_dir = None
@@ -157,12 +156,13 @@ jobs:
               check=True,
               stdout=subprocess.DEVNULL,
           )
-          android_ns = "{http://schemas.android.com/apk/res/android}"
-          manifest = ET.parse(os.path.join(manifest_dir, "AndroidManifest.xml")).getroot()
-          version = manifest.attrib.get(android_ns + "versionName")
-          version_code = manifest.attrib.get(android_ns + "versionCode")
-          if not version or not version_code:
+          apktool_info = open(os.path.join(manifest_dir, "apktool.yml"), encoding="utf-8").read()
+          version_match = re.search(r"(?m)^\s+versionName:\s*['\"]?([^'\"\s]+)", apktool_info)
+          version_code_match = re.search(r"(?m)^\s+versionCode:\s*['\"]?([^'\"\s]+)", apktool_info)
+          if not version_match or not version_code_match:
               raise SystemExit("Could not read patched APK versionName/versionCode")
+          version = version_match.group(1)
+          version_code = version_code_match.group(1)
 
           run_num = os.environ.get("GITHUB_RUN_NUMBER", "1")
           tag_name = f"v{version}-{run_num}"
