@@ -189,6 +189,9 @@ jobs:
               checksum_lines.append(f"- `{fname}`: `{sha}`")
 
           checksums_block = "\n".join(checksum_lines) if checksum_lines else "None"
+          applied_patch_count = sum(
+              1 for line in patches_txt.splitlines() if line.lstrip().startswith("[✓]")
+          )
 
           release_body = (
               f"## v{version}\n\n"
@@ -198,7 +201,8 @@ jobs:
               f"- **Source app version:** `{source_version}`\n\n"
               f"### 🛡️ Checksums (SHA-256)\n{checksums_block}\n\n"
               "---\n\n"
-              f"### 📝 Applied Patches & Features\n```text\n{patches_txt}\n```\n"
+              "### Applied patches & features\n"
+              f"{applied_patch_count} patches applied. See the attached `PATCHES.txt` for the full list.\n"
           )
 
           with open("RELEASE_BODY.md", "w", encoding="utf-8") as f:
