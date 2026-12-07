@@ -171,8 +171,34 @@ jobs:
           shutil.copy2(source_apk, apk_asset)
           asset_files = [apk_asset]
 
-          if os.path.exists(patches_file):
-              shutil.copy2(patches_file, "release_assets/PATCHES.txt")
+          if patches_txt:
+              patches_txt = re.sub(
+                  r"(?m)^ Miku v[^ ]+ - Patched Release$",
+                  f" Miku v{version} - Patched Release",
+                  patches_txt,
+                  count=1,
+              )
+              patches_txt = re.sub(
+                  r"(?m)^ Version\s*:.*$",
+                  f" Version : v{version} (Build {version_code})",
+                  patches_txt,
+                  count=1,
+              )
+              install_instructions = (
+                  " Quick Install Instructions:\n"
+                  f"   - Download and install 'miku-{version}.apk' directly on your Android device.\n"
+                  f"   - ADB (PC to Phone): adb install -r miku-{version}.apk"
+              )
+              patches_txt, replaced = re.subn(
+                  r"(?ms)^ Quick Install Instructions:.*?(?=^=+$)",
+                  install_instructions,
+                  patches_txt,
+                  count=1,
+              )
+              if replaced != 1:
+                  raise SystemExit("Could not update PATCHES.txt install instructions")
+              with open("release_assets/PATCHES.txt", "w", encoding="utf-8") as pf:
+                  pf.write(patches_txt)
           if os.path.exists(info_path):
               info["source_version"] = source_version
               info["release_version"] = version
