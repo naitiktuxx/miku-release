@@ -94,7 +94,7 @@ jobs:
       - name: Prepare Release Assets & Notes
         id: meta
         run: |
-          python3 -c '
+          python3 <<'PY'
           import os, json, hashlib, shutil, glob, subprocess, zipfile, re
 
           # Find the output directory in dist/
@@ -213,7 +213,7 @@ jobs:
               with open(env_file, "a", encoding="utf-8") as ef:
                   ef.write(f"RELEASE_TAG={tag_name}\n")
                   ef.write(f"RELEASE_TITLE=v{version}\n")
-          '
+          PY
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
