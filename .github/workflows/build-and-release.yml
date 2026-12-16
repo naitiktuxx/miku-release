@@ -86,6 +86,76 @@ jobs:
           '
           ls -la input/
 
+      - name: Resolve Sequential Release Version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 <<'PY'
+          import json, os, re, urllib.request
+
+          hook_path = "patches/com.community.newroom/hooks/patch_local_app_version.py"
+          hook_src = open(hook_path, "r", encoding="utf-8").read()
+          m = re.search(r'^TARGET_VERSION_NAME\s*=\s*["\']([^"\']+)["\']', hook_src, re.MULTILINE)
+          if not m:
+              raise SystemExit("Could not find TARGET_VERSION_NAME in patch_local_app_version.py")
+          base_ver = m.group(1).strip()
+
+          repo = os.environ.get("GITHUB_REPOSITORY", "naitiktuxx/miku-release")
+          token = os.environ.get("GH_TOKEN", "")
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "miku-release-ci",
+          }
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          def gh_get(url):
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          releases = gh_get(f"https://api.github.com/repos/{repo}/releases?per_page=100")
+          tags = gh_get(f"https://api.github.com/repos/{repo}/tags?per_page=100")
+
+          existing_tags = {t.get("name", "").strip() for t in tags if t.get("name")}
+          for r in releases:
+              if r.get("tag_name"):
+                  existing_tags.add(r["tag_name"].strip())
+
+          pat = re.compile(rf"^v?{re.escape(base_ver)}(?:\.(\d+))?(?:-\d+)?$")
+          has_base = False
+          max_patch = 0
+
+          for r in releases:
+              if r.get("draft"):
+                  continue
+              for cand in (r.get("tag_name") or "", r.get("name") or ""):
+                  m_ver = pat.match(cand.strip())
+                  if m_ver:
+                      has_base = True
+                      if m_ver.group(1) is not None:
+                          max_patch = max(max_patch, int(m_ver.group(1)))
+
+          for tag in existing_tags:
+              m_ver = pat.match(tag)
+              if m_ver:
+                  has_base = True
+                  if m_ver.group(1) is not None:
+                      max_patch = max(max_patch, int(m_ver.group(1)))
+
+          if not has_base:
+              next_ver = base_ver
+          else:
+              patch_num = max_patch + 1
+              while f"v{base_ver}.{patch_num}" in existing_tags:
+                  patch_num += 1
+              next_ver = f"{base_ver}.{patch_num}"
+
+          print(f"[*] Base version: {base_ver} -> Resolved sequential version: v{next_ver}")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
+              ef.write(f"MIKU_VERSION_NAME={next_ver}\n")
+          PY
+
       - name: Run MikuPatches Build Engine (Universal APK Only)
         env:
           MIKU_BUILD_NUMBER: ${{ github.run_number }}
@@ -166,8 +236,7 @@ jobs:
           version = version_match.group(1)
           version_code = version_code_match.group(1)
 
-          run_num = os.environ.get("GITHUB_RUN_NUMBER", "1")
-          tag_name = f"v{version}-{run_num}"
+          tag_name = f"v{version}"
           clean_name = f"miku-{version}.apk"
           apk_asset = os.path.join("release_assets", clean_name)
           shutil.copy2(source_apk, apk_asset)
@@ -240,7 +309,7 @@ jobs:
           if env_file:
               with open(env_file, "a", encoding="utf-8") as ef:
                   ef.write(f"RELEASE_TAG={tag_name}\n")
-                  ef.write(f"RELEASE_TITLE=v{version} (Build {version_code})\n")
+                  ef.write(f"RELEASE_TITLE=v{version}\n")
           PY
 
       - name: Publish GitHub Release
