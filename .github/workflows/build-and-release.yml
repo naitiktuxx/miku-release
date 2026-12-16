@@ -87,6 +87,8 @@ jobs:
           ls -la input/
 
       - name: Run MikuPatches Build Engine (Universal APK Only)
+        env:
+          MIKU_BUILD_NUMBER: ${{ github.run_number }}
         run: |
           python3 build.py -a com.community.newroom -y -O apk --arch universal
           ls -la dist/
@@ -238,7 +240,7 @@ jobs:
           if env_file:
               with open(env_file, "a", encoding="utf-8") as ef:
                   ef.write(f"RELEASE_TAG={tag_name}\n")
-                  ef.write(f"RELEASE_TITLE=v{version}\n")
+                  ef.write(f"RELEASE_TITLE=v{version} (Build {version_code})\n")
           PY
 
       - name: Publish GitHub Release
