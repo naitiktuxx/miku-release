@@ -86,12 +86,13 @@ jobs:
           '
           ls -la input/
 
-      - name: Resolve Sequential Release Version
+      - name: Resolve Commit-Based SemVer Version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 <<'PY'
-          import json, os, re, urllib.request
+          import json, os, re, subprocess, urllib.request
 
           hook_path = "patches/com.community.newroom/hooks/patch_local_app_version.py"
           hook_src = open(hook_path, "r", encoding="utf-8").read()
@@ -99,6 +100,16 @@ jobs:
           if not m:
               raise SystemExit("Could not find TARGET_VERSION_NAME in patch_local_app_version.py")
           base_ver = m.group(1).strip()
+
+          def parse_ver(raw):
+              mv = re.match(r"^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-\d+)?$", raw.strip())
+              if not mv:
+                  return None
+              return (int(mv.group(1)), int(mv.group(2)), int(mv.group(3) or 0))
+
+          base_tuple = parse_ver(base_ver)
+          if not base_tuple:
+              raise SystemExit(f"Unsupported TARGET_VERSION_NAME format: {base_ver}")
 
           repo = os.environ.get("GITHUB_REPOSITORY", "naitiktuxx/miku-release")
           token = os.environ.get("GH_TOKEN", "")
@@ -118,40 +129,57 @@ jobs:
           tags = gh_get(f"https://api.github.com/repos/{repo}/tags?per_page=100")
 
           existing_tags = {t.get("name", "").strip() for t in tags if t.get("name")}
+          highest_tuple = None
+
           for r in releases:
               if r.get("tag_name"):
                   existing_tags.add(r["tag_name"].strip())
-
-          pat = re.compile(rf"^v?{re.escape(base_ver)}(?:\.(\d+))?(?:-\d+)?$")
-          has_base = False
-          max_patch = 0
-
-          for r in releases:
               if r.get("draft"):
                   continue
               for cand in (r.get("tag_name") or "", r.get("name") or ""):
-                  m_ver = pat.match(cand.strip())
-                  if m_ver:
-                      has_base = True
-                      if m_ver.group(1) is not None:
-                          max_patch = max(max_patch, int(m_ver.group(1)))
+                  vt = parse_ver(cand)
+                  if vt and (highest_tuple is None or vt > highest_tuple):
+                      highest_tuple = vt
 
           for tag in existing_tags:
-              m_ver = pat.match(tag)
-              if m_ver:
-                  has_base = True
-                  if m_ver.group(1) is not None:
-                      max_patch = max(max_patch, int(m_ver.group(1)))
+              vt = parse_ver(tag)
+              if vt and (highest_tuple is None or vt > highest_tuple):
+                  highest_tuple = vt
 
-          if not has_base:
+          commit_msg = subprocess.check_output(
+              ["git", "log", "-1", "--pretty=%B"], text=True
+          ).strip()
+          subject = commit_msg.splitlines()[0].strip() if commit_msg else ""
+          event_name = os.environ.get("EVENT_NAME", "")
+
+          if highest_tuple is None or base_tuple > highest_tuple:
+              next_tuple = base_tuple
               next_ver = base_ver
           else:
-              patch_num = max_patch + 1
-              while f"v{base_ver}.{patch_num}" in existing_tags:
-                  patch_num += 1
-              next_ver = f"{base_ver}.{patch_num}"
+              maj, min_, pat = highest_tuple
+              if event_name == "workflow_dispatch":
+                  next_tuple = (maj, min_, pat + 1)
+              elif (
+                  re.match(r"^[a-zA-Z0-9_-]+(?:\([^)]*\))?!:", subject)
+                  or re.search(r"(?:^|\n)\s*BREAKING CHANGE:", commit_msg, re.I)
+                  or "[major]" in commit_msg.lower()
+              ):
+                  next_tuple = (maj + 1, 0, 0)
+              elif (
+                  re.match(r"^feat(?:\([^)]*\))?:", subject, re.I)
+                  or "[minor]" in commit_msg.lower()
+              ):
+                  next_tuple = (maj, min_ + 1, 0)
+              else:
+                  next_tuple = (maj, min_, pat + 1)
+              next_ver = f"{next_tuple[0]}.{next_tuple[1]}.{next_tuple[2]}"
 
-          print(f"[*] Base version: {base_ver} -> Resolved sequential version: v{next_ver}")
+          while f"v{next_ver}" in existing_tags:
+              t = parse_ver(next_ver)
+              next_tuple = (t[0], t[1], t[2] + 1)
+              next_ver = f"{next_tuple[0]}.{next_tuple[1]}.{next_tuple[2]}"
+
+          print(f"[*] Latest released: {highest_tuple} | Commit: {subject!r} | Next: v{next_ver}")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
               ef.write(f"MIKU_VERSION_NAME={next_ver}\n")
           PY
