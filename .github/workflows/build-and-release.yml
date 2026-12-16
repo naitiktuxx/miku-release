@@ -333,6 +333,19 @@ jobs:
           with open("RELEASE_BODY.md", "w", encoding="utf-8") as f:
               f.write(release_body)
 
+          repo_slug = os.environ.get("GITHUB_REPOSITORY", "naitiktuxx/miku-release")
+          latest_meta = {
+              "tag_name": tag_name,
+              "name": f"v{version}",
+              "version": version,
+              "version_code": str(version_code),
+              "apk_name": clean_name,
+              "apk_size": os.path.getsize(apk_asset),
+              "apk_url": f"https://github.com/{repo_slug}/releases/download/{tag_name}/{clean_name}",
+          }
+          with open("latest.json", "w", encoding="utf-8") as mf:
+              json.dump(latest_meta, mf, indent=2)
+
           env_file = os.environ.get("GITHUB_ENV")
           if env_file:
               with open(env_file, "a", encoding="utf-8") as ef:
@@ -354,3 +367,18 @@ jobs:
             release_assets/info.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update metadata branch (latest.json)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/meta_repo
+          cp latest.json /tmp/meta_repo/latest.json
+          cd /tmp/meta_repo
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b metadata
+          git add latest.json
+          git commit -m "chore(metadata): update latest.json to ${{ env.RELEASE_TAG }}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" metadata
