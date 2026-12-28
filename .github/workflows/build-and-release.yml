@@ -92,24 +92,39 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 <<'PY'
-          import json, os, re, subprocess, urllib.request
+          import json, os, re, subprocess, urllib.error, urllib.request
 
-          hook_path = "patches/com.community.newroom/hooks/patch_local_app_version.py"
-          hook_src = open(hook_path, "r", encoding="utf-8").read()
-          m = re.search(r'^TARGET_VERSION_NAME\s*=\s*["\']([^"\']+)["\']', hook_src, re.MULTILINE)
-          if not m:
-              raise SystemExit("Could not find TARGET_VERSION_NAME in patch_local_app_version.py")
-          base_ver = m.group(1).strip()
+          PRERELEASE_RE = re.compile(
+              r"(?:^|[-._])(alpha|beta|rc|dev|pre|preview|canary|nightly|snapshot)\b",
+              re.IGNORECASE,
+          )
 
           def parse_ver(raw):
-              mv = re.match(r"^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-\d+)?$", raw.strip())
+              if not raw:
+                  return None
+              s = str(raw).strip()
+              if PRERELEASE_RE.search(s):
+                  return None
+              mv = re.match(r"^[vV]?(\d+)\.(\d+)(?:\.(\d+))?$", s)
               if not mv:
                   return None
               return (int(mv.group(1)), int(mv.group(2)), int(mv.group(3) or 0))
 
-          base_tuple = parse_ver(base_ver)
-          if not base_tuple:
-              raise SystemExit(f"Unsupported TARGET_VERSION_NAME format: {base_ver}")
+          # TARGET_VERSION_NAME is optional: newer mikupatches builds sync from GitHub releases
+          # directly instead of keeping a hardcoded version in patch_local_app_version.py.
+          base_ver = None
+          base_tuple = None
+          hook_path = "patches/com.community.newroom/hooks/patch_local_app_version.py"
+          if os.path.exists(hook_path):
+              hook_src = open(hook_path, "r", encoding="utf-8").read()
+              m = re.search(r'^TARGET_VERSION_NAME\s*=\s*["\']([^"\']+)["\']', hook_src, re.MULTILINE)
+              if m:
+                  cand = m.group(1).strip().lstrip("vV")
+                  parsed = parse_ver(cand)
+                  if not parsed:
+                      raise SystemExit(f"Unsupported TARGET_VERSION_NAME format: {m.group(1)!r}")
+                  base_ver = f"{parsed[0]}.{parsed[1]}.{parsed[2]}"
+                  base_tuple = parsed
 
           repo = os.environ.get("GITHUB_REPOSITORY", "naitiktuxx/miku-release")
           token = os.environ.get("GH_TOKEN", "")
@@ -120,31 +135,57 @@ jobs:
           if token:
               headers["Authorization"] = f"Bearer {token}"
 
-          def gh_get(url):
+          def gh_get(url, allow_404=False):
               req = urllib.request.Request(url, headers=headers)
-              with urllib.request.urlopen(req, timeout=15) as resp:
-                  return json.loads(resp.read().decode("utf-8"))
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      return json.loads(resp.read().decode("utf-8"))
+              except urllib.error.HTTPError as err:
+                  if allow_404 and err.code == 404:
+                      return None
+                  raise
 
+          latest_release = gh_get(f"https://api.github.com/repos/{repo}/releases/latest", allow_404=True)
           releases = gh_get(f"https://api.github.com/repos/{repo}/releases?per_page=100")
           tags = gh_get(f"https://api.github.com/repos/{repo}/tags?per_page=100")
 
           existing_tags = {t.get("name", "").strip() for t in tags if t.get("name")}
+          skipped_tags = set()
           highest_tuple = None
 
-          for r in releases:
-              if r.get("tag_name"):
-                  existing_tags.add(r["tag_name"].strip())
-              if r.get("draft"):
-                  continue
-              for cand in (r.get("tag_name") or "", r.get("name") or ""):
+          if isinstance(latest_release, dict) and not latest_release.get("draft") and not latest_release.get("prerelease"):
+              for cand in (latest_release.get("tag_name") or "", latest_release.get("name") or ""):
                   vt = parse_ver(cand)
                   if vt and (highest_tuple is None or vt > highest_tuple):
                       highest_tuple = vt
 
-          for tag in existing_tags:
-              vt = parse_ver(tag)
-              if vt and (highest_tuple is None or vt > highest_tuple):
-                  highest_tuple = vt
+          for r in releases:
+              tag_name = (r.get("tag_name") or "").strip()
+              if tag_name:
+                  existing_tags.add(tag_name)
+              if r.get("draft") or r.get("prerelease"):
+                  if tag_name:
+                      skipped_tags.add(tag_name)
+                  continue
+              for cand in (tag_name, r.get("name") or ""):
+                  vt = parse_ver(cand)
+                  if vt and (highest_tuple is None or vt > highest_tuple):
+                      highest_tuple = vt
+
+          # Only fall back to scanning tags if no published release was found.
+          if highest_tuple is None:
+              for tag in existing_tags:
+                  if tag in skipped_tags:
+                      continue
+                  vt = parse_ver(tag)
+                  if vt and (highest_tuple is None or vt > highest_tuple):
+                      highest_tuple = vt
+
+          if highest_tuple is None and base_tuple is None:
+              raise SystemExit(
+                  f"Could not determine latest published version from {repo} and "
+                  "no TARGET_VERSION_NAME override is present in patch_local_app_version.py."
+              )
 
           commit_msg = subprocess.check_output(
               ["git", "log", "-1", "--pretty=%B"], text=True
@@ -152,7 +193,7 @@ jobs:
           subject = commit_msg.splitlines()[0].strip() if commit_msg else ""
           event_name = os.environ.get("EVENT_NAME", "")
 
-          if highest_tuple is None or base_tuple > highest_tuple:
+          if highest_tuple is None or (base_tuple is not None and base_tuple > highest_tuple):
               next_tuple = base_tuple
               next_ver = base_ver
           else:
@@ -179,7 +220,11 @@ jobs:
               next_tuple = (t[0], t[1], t[2] + 1)
               next_ver = f"{next_tuple[0]}.{next_tuple[1]}.{next_tuple[2]}"
 
-          print(f"[*] Latest released: {highest_tuple} | Commit: {subject!r} | Next: v{next_ver}")
+          base_info = f"v{base_ver}" if base_ver else "<none>"
+          print(
+              f"[*] Latest published: {highest_tuple} | Base override: {base_info} "
+              f"| Commit: {subject!r} | Next: v{next_ver}"
+          )
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
               ef.write(f"MIKU_VERSION_NAME={next_ver}\n")
           PY
